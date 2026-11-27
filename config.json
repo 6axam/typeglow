@@ -1,0 +1,9 @@
+{
+  "color": "#fff0c9",
+  "intensity": 1.0,
+  "duration": 900,
+  "radius": 7,
+  "max_glows": 96,
+  "settle_ms": 1,
+  "include_classes": []
+}

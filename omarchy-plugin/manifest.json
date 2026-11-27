@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "maks.typeglow",
+  "name": "Typeglow",
+  "version": "0.1.0",
+  "author": "6axam",
+  "description": "A fading glow for newly typed characters",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Typeglow",
+    "description": "Toggle the typing glow",
+    "category": "Utility",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

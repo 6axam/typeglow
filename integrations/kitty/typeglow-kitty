@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Launch native Kitty bloom with the private compiler. No system package changes.
+set -eu
+integration_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+project_dir=$(CDPATH= cd -- "$integration_dir/../.." && pwd)
+compiler_dir="$project_dir/.toolchain/usr"
+if [ ! -x "$compiler_dir/bin/slangc" ]; then
+    compiler_dir="${XDG_DATA_HOME:-$HOME/.local/share}/typeglow/toolchain/usr"
+fi
+if [ -x "$compiler_dir/bin/slangc" ]; then
+    export SLANGC="$compiler_dir/bin/slangc"
+    export LD_LIBRARY_PATH="$compiler_dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+# A runtime copy lets the bar toggle shader state without editing plugin files.
+prepare_pipeline() {
+    if [ -x "$project_dir/rust-mask/target/release/typeglow-control" ]; then
+        TYPEGLOW_SERVICE_ROOT="$project_dir" "$project_dir/rust-mask/target/release/typeglow-control" kitty-prepare
+    else
+        return 1
+    fi
+}
+if pipeline=$(prepare_pipeline); then
+    exec /usr/bin/kitty -o "custom_shaders=$pipeline" "$@"
+fi
+printf '%s\n' 'Typeglow: Kitty effect unavailable; opening terminal normally.' >&2
+exec /usr/bin/kitty "$@"

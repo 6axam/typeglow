@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export TYPEGLOW_SERVICE_ROOT="$root"
+native="$root/rust-mask/target/release/typeglow-backend"
+if [ -x "$native" ]; then
+    exec "$native"
+fi
+printf '%s\n' 'Typeglow: Rust backend is not built; run cargo build --release --manifest-path rust-mask/Cargo.toml.' >&2
+exit 1

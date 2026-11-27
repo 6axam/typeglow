@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+installed="${HOME}/.config/omarchy/plugins/maks.typeglow/service/typeglow"
+if [ "$root/typeglow" != "$installed" ] && [ -f "$installed" ]; then
+    exec "$installed" "$@"
+fi
+export TYPEGLOW_SERVICE_ROOT="$root"
+controller="$root/rust-mask/target/release/typeglow-control"
+if [ -x "$controller" ]; then
+    exec "$controller" "$@"
+fi
+printf '%s\n' 'Typeglow: Rust controller is not built; run cargo build --release --manifest-path rust-mask/Cargo.toml.' >&2
+exit 1

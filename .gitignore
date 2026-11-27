@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.toolchain/
+rust-mask/target/
+integrations/kitty/*.png
+restart_codex.py

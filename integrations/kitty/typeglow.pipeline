@@ -1,0 +1,35 @@
+# Native Kitty 0.49+ bloom: only changed white strokes during user activity.
+# State is transient GPU data; no terminal text is exported.
+textures a persist
+startgroup
+    shaders typeglow-clear
+    output_texture persist
+    animation_start os-window-focus-in|window-focus-in|os-window-focus-out|window-focus-out|tab-change
+    animation_stop 1
+    animation_step 0
+endgroup
+startgroup
+    shaders typeglow-history
+    output_texture a
+    animation_start user-activity
+    animation_stop 900|os-window-focus-out|window-focus-out|tab-change
+    animation_curve linear
+    animation_step 16
+endgroup
+startgroup
+    attach
+    shaders typeglow-store
+    output_texture persist
+    animation_step 16
+endgroup
+startgroup
+    attach
+    shaders typeglow-blur
+    output_texture a
+    animation_step 16
+endgroup
+startgroup
+    attach
+    shaders typeglow-bloom
+    animation_step 16
+endgroup

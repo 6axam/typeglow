@@ -1,0 +1,175 @@
+#!/usr/bin/python
+"""Small singleton supervisor; runtime PID/lock contain no input data."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+ROOT = Path(__file__).resolve().parent
+RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/'+str(os.getuid()))) / 'typeglow'
+RUNTIME.mkdir(mode=0o700, exist_ok=True)
+PID = RUNTIME / 'pid'
+STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home()/'.local/state'))) / 'typeglow' / 'enabled'
+
+
+def save_enabled(enabled):
+    STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = STATE.with_name('enabled.'+str(os.getpid())+'.tmp')
+    tmp.write_text('on\n' if enabled else 'off\n')
+    os.replace(tmp, STATE)
+
+
+def wants_enabled():
+    try:
+        return STATE.read_text().strip() == 'on'
+    except OSError:
+        return False
+
+
+def set_effect_enabled(enabled):
+    save_enabled(enabled)
+    helper = ROOT/'integrations/kitty/kitty-switch.py'
+    if not helper.is_file():
+        return True
+    try:
+        result = subprocess.run(['/usr/bin/python', str(helper), 'on' if enabled else 'off'],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+        if result.returncode == 0:
+            return True
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    print('Typeglow: Kitty state could not be synchronized', file=sys.stderr)
+    return False
+
+
+def running():
+    try:
+        pid = int(PID.read_text())
+        cmd = Path('/proc', str(pid), 'cmdline').read_bytes().split(b'\0')
+        return pid if str(Path(__file__).resolve()).encode() in cmd and b'run' in cmd else None
+    except (OSError, ValueError):
+        return None
+
+
+def status():
+    if not running():
+        print('Typeglow stopped')
+        return 1
+    return subprocess.run(['quickshell', 'ipc', '-p', str(ROOT), 'call', 'typeglow', 'status']).returncode
+
+
+def run():
+    lock = (RUNTIME / 'lock').open('w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('Typeglow already running')
+        return 0
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') or not os.environ.get('WAYLAND_DISPLAY'):
+        print('Start inside the Hyprland Wayland session', file=sys.stderr)
+        return 1
+    if not shutil.which('quickshell'):
+        print('Missing quickshell', file=sys.stderr)
+        return 1
+    # Fail early, with no private exception text.
+    try:
+        import pyatspi
+        from settings import config
+        config()
+    except Exception:
+        print('Check python-atspi, python-gobject and config.json', file=sys.stderr)
+        return 1
+    child = subprocess.Popen(['quickshell', '--no-duplicate', '-p', str(ROOT)], start_new_session=True)
+    PID.write_text(str(os.getpid()))
+
+    def stop(*_):
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    try:
+        return child.wait()
+    finally:
+        # Include the backend process in cleanup even if Quickshell exited first.
+        stop()
+        PID.unlink(missing_ok=True)
+        lock.close()
+
+
+def dispatch(command):
+    if command == 'run':
+        return run()
+    if command == 'status':
+        return status()
+    if command == 'stop':
+        pid = running()
+        if pid:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(80):
+                if not running():
+                    break
+                time.sleep(.05)
+        synced = set_effect_enabled(False) if not running() else False
+        print('Typeglow stopped' if not running() else 'Typeglow still stopping')
+        return int(bool(running()) or not synced)
+    if command == 'restore':
+        return dispatch('start') if wants_enabled() else 0
+    if command == 'start':
+        if running():
+            if not set_effect_enabled(True):
+                return 1
+            return status()
+        child = subprocess.Popen(['/usr/bin/python', str(Path(__file__).resolve()), 'run'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(80):
+            if child.poll() is not None:
+                print('Typeglow failed; use ./typeglow run for diagnostics', file=sys.stderr)
+                return 1
+            if running():
+                check = subprocess.run(['quickshell', 'ipc', '-p', str(ROOT), 'call', 'typeglow', 'status'],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                if check.returncode == 0:
+                    try:
+                        if json.loads(check.stdout)['backendRunning']:
+                            if not set_effect_enabled(True):
+                                return 1
+                            print('Typeglow started')
+                            return 0
+                    except (ValueError, KeyError):
+                        pass
+            time.sleep(.05)
+        if running():
+            os.kill(running(), signal.SIGTERM)
+        print('Typeglow startup timed out; use ./typeglow run', file=sys.stderr)
+        return 1
+    print('Usage: ./typeglow {run|start|stop|status|restore}')
+    return 0 if command == 'help' else 1
+
+
+def main():
+    # Once installed, the plugin copy is the single controller. Keep old
+    # workspace commands working instead of competing for the shared PID lock.
+    installed = Path.home()/'.config/omarchy/plugins/maks.typeglow/service/typeglow'
+    if ROOT != installed.parent.resolve() and installed.is_file():
+        os.execv(str(installed), [str(installed), *sys.argv[1:]])
+    command = sys.argv[1] if len(sys.argv) == 2 else 'help'
+    if command in ('start','stop','restore'):
+        # A widget may exist on every output; serialize concurrent restores and clicks.
+        with (RUNTIME/'control.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return dispatch(command)
+    return dispatch(command)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
